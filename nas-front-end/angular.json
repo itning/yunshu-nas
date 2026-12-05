@@ -93,7 +93,9 @@
               "styles": [
                 "src/styles.scss"
               ],
-              "polyfills": "src/polyfills.ts"
+              "polyfills": [
+                "src/polyfills.ts"
+              ]
             }
           },
           "defaultConfiguration": "production"
