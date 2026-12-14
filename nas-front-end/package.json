@@ -15,7 +15,7 @@
     "@angular/compiler": "^22.3.2",
     "@angular/core": "^22.3.2",
     "@angular/forms": "^22.3.2",
-    "@angular/platform-browser": "^22.3.2",
+    "@angular/platform-browser": "^22.3.3",
     "@angular/platform-browser-dynamic": "^22.3.2",
     "@angular/router": "^22.3.2",
     "dayjs": "^1.11.23",
