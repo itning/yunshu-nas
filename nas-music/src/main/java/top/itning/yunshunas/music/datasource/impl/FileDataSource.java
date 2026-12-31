@@ -84,12 +84,10 @@ public class FileDataSource implements MusicDataSource, LyricDataSource, CoverDa
         }
 
         File dest = new File(musicDataSourceConfig.getMusicFileDir() + File.separator + musicId);
-        try (FileInputStream in = new FileInputStream(newMusicFile);
-             FileChannel sourceChannel = in.getChannel();
-             FileOutputStream out = new FileOutputStream(dest);
-             FileChannel destChannel = out.getChannel()) {
+        try {
             log.info("拷贝文件从{}到{}", newMusicFile.getPath(), dest.getPath());
-            destChannel.transferFrom(sourceChannel, 0, sourceChannel.size());
+            // 单次 FileChannel.transferFrom 对大文件可能短读，使用 Files.copy 保证完整拷贝
+            Files.copy(newMusicFile.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING);
         } finally {
             if (change2mp3) {
                 deleteFile(newMusicFile.toPath());

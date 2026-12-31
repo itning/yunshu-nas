@@ -18,12 +18,14 @@ import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.SAXException;
+import org.xml.sax.SAXParseException;
 import top.itning.yunshunas.common.util.FileNameValidator;
 import top.itning.yunshunas.music.constant.MusicType;
 import top.itning.yunshunas.music.datasource.MusicDataSource;
 import top.itning.yunshunas.music.entity.Music;
 import top.itning.yunshunas.music.repository.MusicRepository;
 
+import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 import java.io.ByteArrayOutputStream;
@@ -104,7 +106,8 @@ public class WebDavFilter extends HttpFilter {
     private final MusicRepository musicRepository;
     private final MusicDataSource musicDataSource;
     private final PathPatternParser pathPatternParser;
-    private final List<String> filterUrlPatternMappings = new ArrayList<>();
+    private volatile List<String> filterUrlPatternMappings = List.of();
+    private volatile boolean urlPatternMappingsInitialized = false;
 
     public WebDavFilter(MusicRepository musicRepository, MusicDataSource musicDataSource, PathPatternParser pathPatternParser) {
         this.musicRepository = musicRepository;
@@ -123,8 +126,7 @@ public class WebDavFilter extends HttpFilter {
                 response.setStatus(HttpStatus.OK.value());
             }
             case "PROPFIND" -> {
-                Optional.ofNullable(getFilterConfig().getServletContext().getFilterRegistration(getFilterConfig().getFilterName()))
-                        .ifPresent(filterRegistration -> filterUrlPatternMappings.addAll(filterRegistration.getUrlPatternMappings()));
+                initUrlPatternMappings();
                 if (filterUrlPatternMappings.stream().anyMatch(urlPatternMapping -> !urlPatternMapping.matches("^/(\\w+([\\w\\-]+\\w){0,1}/){0,}(\\*){0,}$"))) {
                     throw new ServletException("Invalid URL pattern mapping for filter: " + this.getClass().getName());
                 }
@@ -221,6 +223,11 @@ public class WebDavFilter extends HttpFilter {
                     response.getOutputStream().write(buffer.toByteArray());
                 } catch (IOException e) {
                     throw e;
+                } catch (SAXParseException e) {
+                    // 非法 XML（例如携带 DOCTYPE/外部实体被安全策略拒绝）视为客户端错误
+                    log.warn("invalid PROPFIND xml body: {}", e.getMessage());
+                    response.setStatus(HttpStatus.BAD_REQUEST.value());
+                    return;
                 } catch (Exception e) {
                     throw new IOException(e);
                 }
@@ -307,12 +314,41 @@ public class WebDavFilter extends HttpFilter {
         return request.getIntHeader(HEADER_DEPTH);
     }
 
+    /**
+     * 仅在首次 PROPFIND 时解析一次过滤器的 URL 映射，避免每次请求重复 addAll 导致集合无限增长
+     */
+    private void initUrlPatternMappings() {
+        if (urlPatternMappingsInitialized) {
+            return;
+        }
+        synchronized (this) {
+            if (urlPatternMappingsInitialized) {
+                return;
+            }
+            if (getFilterConfig() != null) {
+                Optional.ofNullable(getFilterConfig().getServletContext().getFilterRegistration(getFilterConfig().getFilterName()))
+                        .ifPresent(filterRegistration -> filterUrlPatternMappings = List.copyOf(filterRegistration.getUrlPatternMappings()));
+            }
+            urlPatternMappingsInitialized = true;
+        }
+    }
+
     private Document readXmlRequest(final HttpServletRequest request) throws IOException, SAXException, ParserConfigurationException {
         if (request.getContentLength() <= 0) {
             return null;
         }
         final DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         factory.setNamespaceAware(true);
+        // 禁止 DOCTYPE 与外部实体，防止 XXE / SSRF（PROPFIND 请求体来自客户端）
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        factory.setXIncludeAware(false);
+        factory.setExpandEntityReferences(false);
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
         return factory.newDocumentBuilder().parse(request.getInputStream());
     }
 

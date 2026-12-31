@@ -20,6 +20,9 @@ import org.springframework.util.CollectionUtils;
 import top.itning.yunshunas.common.event.ConfigChangeEvent;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -150,25 +153,50 @@ public class ApplicationConfig {
         config.setIdleTimeout(5 * 60 * 1000L);
         // 连接最大存活时间
         config.setMaxLifetime(10 * 60 * 1000L);
-        config.setMinimumIdle(5);
-        config.setMaximumPoolSize(10);
+        if (dbEntry.getType() == DbEntry.Type.SQLITE) {
+            // SQLite 单文件写锁，避免多连接并发写导致 database is locked
+            config.setMinimumIdle(1);
+            config.setMaximumPoolSize(1);
+        } else {
+            config.setMinimumIdle(5);
+            config.setMaximumPoolSize(10);
+        }
         return new HikariDataSource(config);
     }
 
 
     public DbCheckConnectionResult checkConnection(DbEntry dbEntry) {
-        try (HikariDataSource dataSource = getDataSource(dbEntry, 3000L)) {
-            return dataSource.isRunning() ? DbCheckConnectionResult.success() : DbCheckConnectionResult.failed("running status is false");
+        File sqliteCopy = null;
+        DbEntry checkEntry = dbEntry;
+        try {
+            // SQLite 校验永远不直接操作用户提供的库文件：复制到临时文件（或新建临时库）上验证，
+            // 检测结束后只删除临时副本，绝不删除用户路径下的 .db 文件。
+            if (dbEntry.getType() == DbEntry.Type.SQLITE && dbEntry.getJdbcUrl() != null
+                    && dbEntry.getJdbcUrl().toLowerCase().startsWith("jdbc:sqlite:")) {
+                String path = dbEntry.getJdbcUrl().substring("jdbc:sqlite:".length());
+                File source = new File(path);
+                sqliteCopy = File.createTempFile("yunshu-nas-check-", ".db");
+                if (source.isFile()) {
+                    Files.copy(source.toPath(), sqliteCopy.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+                checkEntry = new DbEntry();
+                checkEntry.setId(dbEntry.getId());
+                checkEntry.setName(dbEntry.getName());
+                checkEntry.setType(dbEntry.getType());
+                checkEntry.setJdbcUrl("jdbc:sqlite:" + sqliteCopy.getAbsolutePath());
+                checkEntry.setUsername(dbEntry.getUsername());
+                checkEntry.setPassword(dbEntry.getPassword());
+            }
+            try (HikariDataSource dataSource = getDataSource(checkEntry, 3000L)) {
+                return dataSource.isRunning() ? DbCheckConnectionResult.success() : DbCheckConnectionResult.failed("running status is false");
+            }
         } catch (Exception e) {
-            log.warn("check connection failed {}", dbEntry, e);
+            // 不输出 DbEntry 本身（其 toString 含密码），只输出非敏感字段
+            log.warn("check connection failed name:{} type:{} jdbcUrl:{}", dbEntry.getName(), dbEntry.getType(), dbEntry.getJdbcUrl(), e);
             return DbCheckConnectionResult.failed(e);
         } finally {
-            if (dbEntry.getType() == DbEntry.Type.SQLITE && Objects.nonNull(dbEntry.getJdbcUrl()) && dbEntry.getJdbcUrl().toLowerCase().startsWith("jdbc:sqlite:")) {
-                String path = dbEntry.getJdbcUrl().substring(12);
-                File file = new File(path);
-                if (file.exists() && file.canRead()) {
-                    log.debug("删除测试后的文件：{} {}", file, file.delete());
-                }
+            if (sqliteCopy != null && sqliteCopy.exists()) {
+                log.debug("删除测试用的临时文件：{} {}", sqliteCopy, sqliteCopy.delete());
             }
         }
     }

@@ -57,8 +57,16 @@ public class UploadServiceImpl implements UploadService {
     public MusicDTO uploadMusic(MultipartFile file, MusicMetaInfo musicMetaInfo) throws Exception {
         String musicId = UUID.randomUUID().toString().replaceAll("-", "");
         File musicTempFile = new File(System.getProperty("java.io.tmpdir") + File.separator + musicId);
-        file.transferTo(musicTempFile);
+        try {
+            file.transferTo(musicTempFile);
+            return doUploadMusic(file, musicMetaInfo, musicId, musicTempFile);
+        } finally {
+            // 无论成功失败都清理上传临时文件，避免临时目录堆积
+            FileUtils.deleteQuietly(musicTempFile);
+        }
+    }
 
+    private MusicDTO doUploadMusic(MultipartFile file, MusicMetaInfo musicMetaInfo, String musicId, File musicTempFile) throws Exception {
         MusicType musicType = MusicType.getMusicTypeFromFilePath(file.getOriginalFilename()).orElseThrow(() -> new IllegalArgumentException("不支持的文件类型"));
 
         MusicMetaInfo musicMetaInfoFromFile = musicMetaInfoService.metaInfo(musicTempFile, musicType);
@@ -131,8 +139,15 @@ public class UploadServiceImpl implements UploadService {
         Music music = musicRepository.findByMusicId(musicId).orElseThrow(() -> new IllegalArgumentException("音乐不存在"));
 
         File musicTempFile = new File(System.getProperty("java.io.tmpdir") + File.separator + musicId);
-        file.transferTo(musicTempFile);
+        try {
+            file.transferTo(musicTempFile);
+            return doEditMusic(musicId, music, file, musicMetaInfo, musicTempFile);
+        } finally {
+            FileUtils.deleteQuietly(musicTempFile);
+        }
+    }
 
+    private MusicDTO doEditMusic(String musicId, Music music, MultipartFile file, MusicMetaInfo musicMetaInfo, File musicTempFile) throws Exception {
         MusicType musicType = MusicType.getMusicTypeFromFilePath(file.getOriginalFilename()).orElseThrow(() -> new IllegalArgumentException("不支持的文件类型"));
         MusicMetaInfo musicMetaInfoFromFile = musicMetaInfoService.metaInfo(musicTempFile, musicType);
         if (null == musicMetaInfoFromFile) {
@@ -181,7 +196,8 @@ public class UploadServiceImpl implements UploadService {
         try {
             musicRepository.update(music);
         } catch (Exception e) {
-            log.error("写入数据库异常，移除已经拷贝的文件：{}", musicDataSource.deleteMusic(musicId));
+            log.error("写入数据库异常，移除已经拷贝的文件：{}", musicDataSource.deleteMusic(musicId), e);
+            throw e;
         }
         log.info("修改音乐文件完成，音乐ID：{}", musicId);
         MusicDTO musicDTO = MusicConverter.INSTANCE.entity2dto(music);

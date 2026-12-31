@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -61,7 +62,7 @@ public class FileServiceImpl implements FileService {
                 .orElse(MusicType.MP3.getMediaType());
         log.debug("Media Type: {}", mediaType);
         DataSourceConfig.DataSourceWrapper dataSourceWrapper = readDataSourceMap.get(MusicDataSource.class);
-        MultipartFileSender.fromPath(Paths.get(dataSourceWrapper.config().getMusicFileDir(), id))
+        MultipartFileSender.fromPath(resolveSafePath(dataSourceWrapper.config().getMusicFileDir(), id))
                 .setContentType(mediaType)
                 .with(request)
                 .with(response)
@@ -78,7 +79,7 @@ public class FileServiceImpl implements FileService {
         }
         MusicType musicType = MusicType.getMediaTypeEnum(music.getType()).orElse(MusicType.MP3);
         DataSourceConfig.DataSourceWrapper dataSourceWrapper = readDataSourceMap.get(MusicDataSource.class);
-        Path path = Paths.get(dataSourceWrapper.config().getMusicFileDir(), id);
+        Path path = resolveSafePath(dataSourceWrapper.config().getMusicFileDir(), id);
         File musicFile = path.toFile();
         if (!musicFile.isFile() || !musicFile.exists()) {
             response.sendError(HttpServletResponse.SC_NOT_FOUND, "音乐不存在");
@@ -104,7 +105,7 @@ public class FileServiceImpl implements FileService {
         Music music = result.get();
         String mediaType = MusicType.getMediaType(music.getType()).orElse(MusicType.MP3.getMediaType());
         DataSourceConfig.DataSourceWrapper dataSourceWrapper = readDataSourceMap.get(MusicDataSource.class);
-        MultipartFileSender.fromPath(Paths.get(dataSourceWrapper.config().getMusicFileDir(), music.getMusicId()))
+        MultipartFileSender.fromPath(resolveSafePath(dataSourceWrapper.config().getMusicFileDir(), music.getMusicId()))
                 .setContentType(mediaType)
                 .with(request)
                 .with(response)
@@ -115,9 +116,9 @@ public class FileServiceImpl implements FileService {
     @Override
     public String getLyric(String id) throws IOException {
         DataSourceConfig.DataSourceWrapper dataSourceWrapper = readDataSourceMap.get(LyricDataSource.class);
-        File file = new File(dataSourceWrapper.config().getLyricFileDir() + File.separator + id);
+        File file = resolveSafePath(dataSourceWrapper.config().getLyricFileDir(), id).toFile();
         if (file.exists()) {
-            return FileUtils.readFileToString(new File(dataSourceWrapper.config().getLyricFileDir() + File.separator + id), StandardCharsets.UTF_8);
+            return FileUtils.readFileToString(file, StandardCharsets.UTF_8);
         } else {
             return "";
         }
@@ -130,7 +131,7 @@ public class FileServiceImpl implements FileService {
                 .orElse(MusicType.MP3);
         try {
             DataSourceConfig.DataSourceWrapper dataSourceWrapper = readDataSourceMap.get(MusicDataSource.class);
-            return musicMetaInfoService.metaInfo(new File(dataSourceWrapper.config().getMusicFileDir() + File.separator + id), musicType);
+            return musicMetaInfoService.metaInfo(resolveSafePath(dataSourceWrapper.config().getMusicFileDir(), id).toFile(), musicType);
         } catch (Exception e) {
             log.error("获取音乐信息失败", e);
         }
@@ -151,12 +152,6 @@ public class FileServiceImpl implements FileService {
             return;
         }
         response.setHeader(CONTENT_TYPE, coverPicture.getMimeType() == null ? "image/png" : coverPicture.getMimeType());
-        String origin = request.getHeader(ORIGIN);
-        response.setHeader(ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
-        response.setHeader(ACCESS_CONTROL_ALLOW_ORIGIN, origin);
-        response.setHeader(ACCESS_CONTROL_ALLOW_METHODS, "POST,GET,OPTIONS,DELETE,PUT,PATCH");
-        response.setHeader(ACCESS_CONTROL_ALLOW_HEADERS, request.getHeader(ACCESS_CONTROL_REQUEST_HEADERS));
-        response.setIntHeader(ACCESS_CONTROL_MAX_AGE, 2592000);
         response.setIntHeader(CONTENT_LENGTH, binaryData.length);
         response.setStatus(HttpStatus.OK.value());
         try (ServletOutputStream output = response.getOutputStream()) {
@@ -166,5 +161,24 @@ public class FileServiceImpl implements FileService {
             log.error("发送封面数据失败", e);
             response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
         }
+    }
+
+    /**
+     * 将 id 安全地解析到 baseDir 内的文件：
+     * 拒绝任何包含路径分隔符或 ".." 的 id，并在规范化后校验仍位于 baseDir 之内，防止路径穿越。
+     */
+    private static Path resolveSafePath(String baseDir, String id) {
+        if (StringUtils.isBlank(baseDir)) {
+            throw new IllegalArgumentException("文件目录未配置");
+        }
+        if (StringUtils.isBlank(id) || id.contains("/") || id.contains("\\") || id.contains("..") || id.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("非法的文件ID");
+        }
+        Path base = Paths.get(baseDir).toAbsolutePath().normalize();
+        Path target = base.resolve(id).normalize();
+        if (!target.startsWith(base)) {
+            throw new IllegalArgumentException("非法的文件路径");
+        }
+        return target;
     }
 }

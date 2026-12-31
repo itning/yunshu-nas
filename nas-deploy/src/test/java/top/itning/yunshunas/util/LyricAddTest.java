@@ -1,6 +1,7 @@
 package top.itning.yunshunas.util;
 
 import lombok.extern.slf4j.Slf4j;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,6 +20,7 @@ import java.util.List;
  * @author itning
  * @since 2022/11/2 21:40
  */
+@Disabled("依赖本地 Elasticsearch 与运行数据配置的手工集成测试，不参与 CI 自动执行")
 @ActiveProfiles("local")
 @Slf4j
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)

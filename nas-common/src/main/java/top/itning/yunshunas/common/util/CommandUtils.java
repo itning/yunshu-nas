@@ -4,6 +4,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -31,7 +32,7 @@ public class CommandUtils {
         Process process = builder.start();
 
         InputStream inputStream = process.getInputStream();
-        InputStreamReader isr = new InputStreamReader(inputStream);
+        InputStreamReader isr = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
         BufferedReader br = new BufferedReader(isr);
 
         try (inputStream; isr; br) {
@@ -40,6 +41,7 @@ public class CommandUtils {
                 commandInfo.accept(line);
             }
         }
+        waitFor(process);
     }
 
     public static String process(List<String> command) throws IOException {
@@ -48,16 +50,27 @@ public class CommandUtils {
         Process process = builder.start();
 
         InputStream inputStream = process.getInputStream();
-        InputStreamReader isr = new InputStreamReader(inputStream);
+        InputStreamReader isr = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
         BufferedReader br = new BufferedReader(isr);
 
         StringBuilder sb = new StringBuilder();
         try (inputStream; isr; br) {
             String line;
             while ((line = br.readLine()) != null) {
-                sb.append(line);
+                sb.append(line).append(System.lineSeparator());
             }
         }
+        waitFor(process);
         return sb.toString();
+    }
+
+    private static void waitFor(Process process) throws IOException {
+        try {
+            process.waitFor();
+        } catch (InterruptedException e) {
+            process.destroyForcibly();
+            Thread.currentThread().interrupt();
+            throw new IOException("命令执行被中断", e);
+        }
     }
 }

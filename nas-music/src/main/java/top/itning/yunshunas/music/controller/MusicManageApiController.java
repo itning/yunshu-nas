@@ -1,26 +1,18 @@
 package top.itning.yunshunas.music.controller;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import jakarta.validation.constraints.NotEmpty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import top.itning.yunshunas.common.model.RestModel;
-import top.itning.yunshunas.common.util.JsonUtils;
-import top.itning.yunshunas.music.config.DataSourceConfig;
-import top.itning.yunshunas.music.datasource.impl.TencentCosDataSource;
 import top.itning.yunshunas.music.dto.MusicChangeDTO;
 import top.itning.yunshunas.music.dto.MusicDTO;
 import top.itning.yunshunas.music.dto.MusicManageDTO;
 import top.itning.yunshunas.music.service.MusicManageService;
-import top.itning.yunshunas.music.service.MusicService;
 import top.itning.yunshunas.music.service.SearchService;
 
-import java.io.ByteArrayInputStream;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 
 /**
  * 音乐管理接口
@@ -33,19 +25,13 @@ import java.util.Optional;
 @RequestMapping("/api/music")
 public class MusicManageApiController {
     private final MusicManageService musicManageService;
-    private final MusicService musicService;
     private final SearchService searchService;
-    private final Map<String, DataSourceConfig.DataSourceWrapper> musicDataSourceMap;
 
     @Autowired
     public MusicManageApiController(MusicManageService musicManageService,
-                                    MusicService musicService,
-                                    SearchService searchService,
-                                    Map<String, DataSourceConfig.DataSourceWrapper> musicDataSourceMap) {
+                                    SearchService searchService) {
         this.musicManageService = musicManageService;
-        this.musicService = musicService;
         this.searchService = searchService;
-        this.musicDataSourceMap = musicDataSourceMap;
     }
 
     /**
@@ -115,30 +101,12 @@ public class MusicManageApiController {
         return RestModel.ok("success");
     }
 
-    @GetMapping("/reInitLyric")
+    /**
+     * 重建歌词搜索索引（有副作用的操作，必须使用 POST）
+     */
+    @PostMapping("/reInitLyric")
     public ResponseEntity<RestModel<Void>> reInitLyric() {
         searchService.reInit();
         return RestModel.created();
-    }
-
-    @GetMapping("/test")
-    public ResponseEntity<RestModel<List<MusicDTO>>> test() throws JsonProcessingException, InterruptedException {
-        Optional<DataSourceConfig.DataSourceWrapper> musicOpt = musicDataSourceMap.values().stream().filter(it -> it.dataSource() instanceof TencentCosDataSource).findFirst();
-        if (musicOpt.isPresent()) {
-            TencentCosDataSource music = (TencentCosDataSource) musicOpt.get().dataSource();
-            List<MusicDTO> list = musicService.findAll().stream().peek(item -> {
-                item.setMusicUri(music.getMusic(item.getMusicId()));
-                item.setLyricUri(music.getLyric(item.getLyricId()));
-                item.setCoverUri(music.getCover(item.getMusicId()));
-                item.setMusicDownloadUri(music.getMusicDownloadURI(item.getMusicId()));
-            }).toList();
-            RestModel<List<MusicDTO>> up = new RestModel<>();
-            up.setCode(200);
-            up.setMsg("查询成功");
-            up.setData(list);
-            music.uploadMusicList(new ByteArrayInputStream(JsonUtils.OBJECT_MAPPER.writeValueAsBytes(up)));
-            return RestModel.ok(list);
-        }
-        return RestModel.ok(null);
     }
 }
