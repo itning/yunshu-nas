@@ -33,6 +33,12 @@ public class NasProperties {
     private String aria2cFile;
 
     /**
+     * 视频根目录白名单（可选）。配置后视频浏览/删除只允许操作这些目录及其子目录；
+     * 未配置时保持旧行为（可浏览盘符根目录）。
+     */
+    private List<String> videoRootDirs;
+
+    /**
      * 基础认证配置
      */
     private BasicAuthConfig basicAuth;

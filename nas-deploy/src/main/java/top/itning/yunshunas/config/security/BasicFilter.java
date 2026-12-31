@@ -20,6 +20,7 @@ import top.itning.yunshunas.common.db.ApplicationConfig;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Objects;
 
 /**
@@ -70,21 +71,24 @@ public class BasicFilter extends OncePerRequestFilter {
             try {
                 String authString = authorizationHeader.substring(6);
                 byte[] decodeBase64 = Base64.decodeBase64(authString);
-                String[] usernameAndPassword = new String(decodeBase64, StandardCharsets.UTF_8).split(":");
-                if (usernameAndPassword.length == 2) {
-                    if (basicAuthConfig.getUsername().equals(usernameAndPassword[0]) && basicAuthConfig.getPassword().equals(usernameAndPassword[1])) {
-                        filterChain.doFilter(request, response);
+                String credentials = new String(decodeBase64, StandardCharsets.UTF_8);
+                int separator = credentials.indexOf(':');
+                String username = separator >= 0 ? credentials.substring(0, separator) : credentials;
+                String password = separator >= 0 ? credentials.substring(separator + 1) : "";
+                if (constantTimeEquals(basicAuthConfig.getUsername(), username)
+                        && constantTimeEquals(basicAuthConfig.getPassword(), password)) {
+                    filterChain.doFilter(request, response);
+                    return;
+                } else {
+                    if (!limiter.tryAcquire()) {
+                        response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
+                        response.setContentType(MediaType.TEXT_HTML_VALUE);
+                        response.setCharacterEncoding("utf-8");
+                        response.getWriter().write("<h1>429 Too Many Requests</h1>");
                         return;
-                    } else {
-                        if (!limiter.tryAcquire()) {
-                            response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-                            response.setContentType(MediaType.TEXT_HTML_VALUE);
-                            response.setCharacterEncoding("utf-8");
-                            response.getWriter().write("<h1>429 Too Many Requests</h1>");
-                            return;
-                        }
-                        log.warn("用户名/密码不正确 {} {}", usernameAndPassword[0], usernameAndPassword[1]);
                     }
+                    // 注意：认证失败只记录用户名，绝不记录密码
+                    log.warn("用户名/密码不正确，用户名: {}", username);
                 }
             } catch (Exception e) {
                 log.error("认证出错", e);
@@ -100,5 +104,12 @@ public class BasicFilter extends OncePerRequestFilter {
         writer.write("<h1>401</h1>");
         writer.flush();
         writer.close();
+    }
+
+    private static boolean constantTimeEquals(String expected, String actual) {
+        if (expected == null || actual == null) {
+            return false;
+        }
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), actual.getBytes(StandardCharsets.UTF_8));
     }
 }

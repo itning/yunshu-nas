@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import top.itning.yunshunas.common.model.RestModel;
+import top.itning.yunshunas.video.config.VideoPathGuard;
 import top.itning.yunshunas.video.entity.FileEntity;
 import top.itning.yunshunas.video.entity.Link;
 import top.itning.yunshunas.video.repository.IVideoRepository;
@@ -27,11 +28,13 @@ import java.util.List;
 public class FileController {
     private final VideoService videoService;
     private final IVideoRepository iVideoRepository;
+    private final VideoPathGuard videoPathGuard;
 
     @Autowired
-    public FileController(VideoService videoService, IVideoRepository iVideoRepository) {
+    public FileController(VideoService videoService, IVideoRepository iVideoRepository, VideoPathGuard videoPathGuard) {
         this.videoService = videoService;
         this.iVideoRepository = iVideoRepository;
+        this.videoPathGuard = videoPathGuard;
     }
 
     @GetMapping("/location")
@@ -49,9 +52,10 @@ public class FileController {
     @PostMapping("/del")
     @ResponseBody
     public void delFile(@RequestParam String location) throws IOException {
+        File file = new File(location);
+        videoPathGuard.requireAllowed(file);
         String writeDir = iVideoRepository.getWriteDir(location);
         FileUtils.deleteDirectory(new File(writeDir));
-        File file = new File(location);
         if (!file.exists()) {
             throw new RuntimeException("文件不存在");
         }
@@ -63,6 +67,7 @@ public class FileController {
     @PostMapping("/delTranscoding")
     @ResponseBody
     public void delTranscodingFile(@RequestParam String location) throws IOException {
+        videoPathGuard.requireAllowed(new File(location));
         String writeDir = iVideoRepository.getWriteDir(location);
         FileUtils.deleteDirectory(new File(writeDir));
     }

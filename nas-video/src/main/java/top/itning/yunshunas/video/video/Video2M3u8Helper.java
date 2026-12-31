@@ -11,9 +11,10 @@ import top.itning.yunshunas.common.util.Tuple2;
 
 import java.io.File;
 import java.io.IOException;
-import java.text.DecimalFormat;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import static com.jayway.jsonpath.Criteria.where;
 import static com.jayway.jsonpath.Filter.filter;
@@ -45,10 +46,6 @@ public class Video2M3u8Helper {
      */
     private static final String END_FRAME_STR = "fps";
     /**
-     * 进度百分比格式化
-     */
-    private static final DecimalFormat DECIMAL_FORMAT = new DecimalFormat("0.00%");
-    /**
      * 视频分割时间
      */
     private static final String SPLIT_TIME_SECOND = "10";
@@ -56,7 +53,6 @@ public class Video2M3u8Helper {
 
     private final String ffmpegLocation;
     private final String ffprobeLocation;
-    private Progress progress;
 
     public Video2M3u8Helper(String ffmpegBinDir) {
         this.ffmpegLocation = ffmpegBinDir + File.separator + "ffmpeg";
@@ -126,15 +122,16 @@ public class Video2M3u8Helper {
      * @param toPath    目标文件夹
      * @param copyVideo 是否直接复制，不进行视频转码
      * @param copyAudio 是否直接复制，不进行音频转码
+     * @param progress  进度回调（按调用传入，避免单例实例字段被并发覆盖）
      * @return 转码完成的文件路径
      * @throws IOException IOException
      */
-    private String videoStandardization(String fromFile, String toPath, boolean copyVideo, boolean copyAudio) throws IOException {
+    private String videoStandardization(String fromFile, String toPath, boolean copyVideo, boolean copyAudio, Progress progress) throws IOException {
         if (logger.isDebugEnabled()) {
             logger.debug("3/4. start copy {} {} {} {}", fromFile, toPath, copyAudio, copyAudio);
         }
         final long videoFrames = getVideoFrames(fromFile);
-        String randomFileName = DigestUtils.md5DigestAsHex(fromFile.getBytes()) + ".mp4";
+        String randomFileName = DigestUtils.md5DigestAsHex(fromFile.getBytes(StandardCharsets.UTF_8)) + ".mp4";
         List<String> command = new ArrayList<>(8);
         command.add(ffmpegLocation);
         command.add("-i");
@@ -156,7 +153,7 @@ public class Video2M3u8Helper {
         process(command, line -> {
             if (progress != null) {
                 progress.onLine(line);
-                progress(line, videoFrames);
+                progress(line, videoFrames, progress);
             }
         });
         if (logger.isDebugEnabled()) {
@@ -177,7 +174,6 @@ public class Video2M3u8Helper {
         if (logger.isDebugEnabled()) {
             logger.debug("start videoConvert {} {} {}", fromFile, toPath, fileName);
         }
-        this.progress = progress;
         try {
             if (progress != null) {
                 progress.onStart(fromFile, toPath, fileName);
@@ -186,7 +182,7 @@ public class Video2M3u8Helper {
             if (logger.isDebugEnabled()) {
                 logger.debug("video: {} audio: {}", compliance.t1(), compliance.t2());
             }
-            String copy = videoStandardization(fromFile, toPath, compliance.t1(), compliance.t2());
+            String copy = videoStandardization(fromFile, toPath, compliance.t1(), compliance.t2(), progress);
             // 构建命令
             List<String> command = new ArrayList<>(16);
             command.add(ffmpegLocation);
@@ -212,7 +208,7 @@ public class Video2M3u8Helper {
                 }
             });
 
-            boolean delete = new File(toPath + File.separator + DigestUtils.md5DigestAsHex(fromFile.getBytes()) + ".mp4").delete();
+            boolean delete = new File(toPath + File.separator + DigestUtils.md5DigestAsHex(fromFile.getBytes(StandardCharsets.UTF_8)) + ".mp4").delete();
             if (logger.isDebugEnabled()) {
                 logger.debug("delete fromFile copy file {}", delete);
                 logger.debug("end videoConvert {} {} {}", fromFile, toPath, fileName);
@@ -285,15 +281,21 @@ public class Video2M3u8Helper {
      *
      * @param line        输出的信息
      * @param totalFrames 视频总共帧数
+     * @param progress    进度回调
      */
-    private void progress(String line, final long totalFrames) {
+    private void progress(String line, final long totalFrames, Progress progress) {
         if (progress != null && totalFrames != -1 && line.startsWith(START_FRAME_STR)) {
             int j = line.indexOf(END_FRAME_STR);
-            String frame = line.substring(6, j).trim();
-            long f = NumberUtils.toLong(frame, -1);
-            String percentage = DECIMAL_FORMAT.format((double) f / (double) totalFrames);
-            progress.onProgress(f, totalFrames, percentage, line);
-        } else if (progress != null) {
+            if (j > START_FRAME_STR.length()) {
+                String frame = line.substring(START_FRAME_STR.length(), j).trim();
+                long f = NumberUtils.toLong(frame, -1);
+                // 使用线程安全的格式化方式（原静态 DecimalFormat 非线程安全）
+                String percentage = String.format(Locale.ROOT, "%.2f%%", (double) f / (double) totalFrames * 100);
+                progress.onProgress(f, totalFrames, percentage, line);
+                return;
+            }
+        }
+        if (progress != null) {
             progress.onProgress(-1, totalFrames, null, line);
         }
     }

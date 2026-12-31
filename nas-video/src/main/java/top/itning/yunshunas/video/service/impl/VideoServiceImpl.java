@@ -3,6 +3,7 @@ package top.itning.yunshunas.video.service.impl;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
+import top.itning.yunshunas.video.config.VideoPathGuard;
 import top.itning.yunshunas.video.entity.FileEntity;
 import top.itning.yunshunas.video.repository.IVideoRepository;
 import top.itning.yunshunas.video.service.VideoService;
@@ -23,9 +24,11 @@ public class VideoServiceImpl implements VideoService {
     private static final Set<String> VIDEO_SUFFIX = Set.of("mp4", "avi", "3gp", "wmv", "mkv", "mpeg", "rmvb");
 
     private final IVideoRepository iVideoRepository;
+    private final VideoPathGuard videoPathGuard;
 
-    public VideoServiceImpl(IVideoRepository iVideoRepository) {
+    public VideoServiceImpl(IVideoRepository iVideoRepository, VideoPathGuard videoPathGuard) {
         this.iVideoRepository = iVideoRepository;
+        this.videoPathGuard = videoPathGuard;
     }
 
     @Override
@@ -42,10 +45,14 @@ public class VideoServiceImpl implements VideoService {
     public List<FileEntity> getFileEntities(String location) {
         File[] files;
         if (StringUtils.isBlank(location)) {
-            files = File.listRoots();
+            // 配置了视频根目录白名单时，顶层只暴露白名单目录；否则保持旧行为列出盘符根
+            files = videoPathGuard.isRestricted()
+                    ? videoPathGuard.configuredRoots().toArray(File[]::new)
+                    : File.listRoots();
         } else {
             byte[] decode = Base64.getUrlDecoder().decode(location);
             File file = new File(new String(decode, StandardCharsets.UTF_8));
+            videoPathGuard.requireAllowed(file);
             files = file.listFiles();
         }
         List<FileEntity> fileEntities;
