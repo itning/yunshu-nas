@@ -3,17 +3,21 @@ name: Build and Push Docker Version Image
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up JDK 21
-        uses: actions/setup-java@v2
+        uses: actions/setup-java@v6
         with:
           distribution: 'zulu'
           java-version: 21
+          cache: 'maven'
 
       - name: Get Maven project version
         id: get_version
@@ -25,14 +29,18 @@ jobs:
       - name: Build with Maven
         run: mvn -B package --file pom.xml
 
-      - name: Build Docker image
-        run: docker build -t itning/yunshu-nas:${{ env.PROJECT_VERSION }} .
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Push Docker image to Docker Hub
-        run: docker push itning/yunshu-nas:${{ env.PROJECT_VERSION }}
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: itning/yunshu-nas:${{ env.PROJECT_VERSION }}
