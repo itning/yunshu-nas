@@ -5,11 +5,16 @@ on:
   pull_request:
     paths:
       - nas-front-end/**
+      - .github/workflows/compile_test_front_end.yml
   push:
     branches:
       - master
     paths:
       - nas-front-end/**
+      - .github/workflows/compile_test_front_end.yml
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -18,10 +23,12 @@ jobs:
       run:
         working-directory: ./nas-front-end
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - run: npm install
+          cache: 'npm'
+          cache-dependency-path: nas-front-end/package-lock.json
+      - run: npm ci
       - run: npm run build
